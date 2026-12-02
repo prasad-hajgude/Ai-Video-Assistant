@@ -1,0 +1,24 @@
+# Environment & Secrets
+.env
+.streamlit/secrets.toml
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# App runtime / generated data
+downloades/
+downloads/
+vector_db/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
