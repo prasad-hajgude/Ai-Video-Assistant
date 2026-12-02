@@ -19,6 +19,9 @@ def split_transcript(transcript: str) -> list:
     return splitter.split_text(transcript)
 
 def summarize(transcript : str) -> str:
+    if not transcript or not transcript.strip():
+        return "No speech content was detected to summarize."
+
     llm = get_llm()
 
     map_prompt = ChatPromptTemplate.from_messages(
@@ -54,6 +57,9 @@ def summarize(transcript : str) -> str:
     return combined_chain.invoke(combined)
 
 def generate_title(transcipt : str) -> str:
+    if not transcipt or not transcipt.strip():
+        return "Untitled Session"
+
     llm = get_llm()
 
     

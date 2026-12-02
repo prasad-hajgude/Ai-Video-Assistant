@@ -1,6 +1,7 @@
-import whisper
 import os
 import requests
+import torch
+import whisper
 from pydub import AudioSegment
 
 # Sarvam's sync STT-translate API rejects audio longer than 30s.
@@ -34,10 +35,10 @@ def load_model():
 
 def transcribe_chunk_whisper(chunk_path: str) -> str:
 
-    model = load_model()  
+    model = load_model()
 
-    result = model.transcribe(chunk_path, task="transcribe")  
-    return result["text"]  
+    result = model.transcribe(chunk_path, task="transcribe", fp16=torch.cuda.is_available())
+    return result["text"]
 
 
 def _send_to_sarvam(piece_path: str) -> str:

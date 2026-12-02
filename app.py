@@ -1,4 +1,6 @@
+import html
 import os
+import re
 import time
 import streamlit as st
 from dotenv import load_dotenv
@@ -339,6 +341,12 @@ def render_step_bar(label: str, key: str, icon: str):
         <span>{icon} {label}</span>
     </div>""", unsafe_allow_html=True)
 
+def format_card_html(text: str) -> str:
+    """Escape raw HTML and preserve bold formatting and line breaks inside styled cards."""
+    escaped = html.escape(text or "")
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    return escaped.replace("\n", "<br>")
+
 # ─── Sidebar ────────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown('<div class="hero-title" style="font-size:1.6rem">🎬 AI<br>Video</div>', unsafe_allow_html=True)
@@ -439,6 +447,7 @@ if run_btn:
 
             update_step("audio", "active")
             transcript = None
+            source_note = None
             try:
                 chunks = process_input(resolved_source)
                 update_step("audio", "done")
@@ -452,13 +461,16 @@ if run_btn:
                         transcript = fetch_youtube_captions(resolved_source, language=language)
                         update_step("audio", "done")
                         update_step("transcript", "done")
-                        st.info("ℹ️ YouTube blocked direct audio download from this server, so video captions were used instead.")
+                        source_note = "YouTube blocked direct audio download from this server, so video captions were used instead."
                     except Exception as cap_err:
                         raise RuntimeError(
                             f"{audio_err} | Caption fallback also failed: {cap_err}"
                         ) from audio_err
                 else:
                     raise
+
+            if not transcript or not transcript.strip():
+                raise RuntimeError("No speech or captions were detected in the provided media.")
 
             update_step("title", "active")
             title = generate_title(transcript)
@@ -486,6 +498,7 @@ if run_btn:
                 "key_decisions": decisions,
                 "open_questions": questions,
                 "rag_chain": rag_chain,
+                "source_note": source_note,
             }
             st.session_state.pipeline_done = True
             progress_placeholder.success("✅ Analysis complete!")
@@ -497,18 +510,28 @@ if run_btn:
             for k in ["audio","transcript","title","summary","extract","rag"]:
                 if st.session_state.pipeline_steps.get(k) == "active":
                     st.session_state.pipeline_steps[k] = "pending"
-            progress_placeholder.error(f"❌ Error: {e}")
+            err_str = str(e)
+            if "402" in err_str or "billing_no_api_budget_configured" in err_str:
+                progress_placeholder.error(
+                    "❌ Mistral API returned 402 (no active plan/budget). "
+                    "Open console.mistral.ai → Billing / Subscription and activate the Experiment (Free) or paid plan for your workspace."
+                )
+            else:
+                progress_placeholder.error(f"❌ Error: {e}")
 
 # ── Results ──────────────────────────────────────────────────────────────────────
 if st.session_state.result:
     r = st.session_state.result
+
+    if r.get("source_note"):
+        st.info(f"ℹ️ {r['source_note']}")
 
     # Title banner
     st.markdown(f"""
     <div class="card">
         <div class="card-title">📌 Session Title</div>
         <div style="font-family:'Syne',sans-serif;font-size:1.4rem;font-weight:700;color:var(--text)">
-            {r['title']}
+            {format_card_html(r['title'])}
         </div>
     </div>""", unsafe_allow_html=True)
 
@@ -519,12 +542,12 @@ if st.session_state.result:
         st.markdown(f"""
         <div class="card">
             <div class="card-title">📋 Summary</div>
-            <div class="card-content">{r['summary']}</div>
+            <div class="card-content">{format_card_html(r['summary'])}</div>
         </div>""", unsafe_allow_html=True)
 
     with col2:
         with st.expander("📝 Full Transcript", expanded=False):
-            st.markdown(f'<div class="transcript-box">{r["transcript"]}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="transcript-box">{html.escape(r["transcript"])}</div>', unsafe_allow_html=True)
 
     # Second row: action items | decisions | questions
     c1, c2, c3 = st.columns(3, gap="medium")
@@ -533,21 +556,21 @@ if st.session_state.result:
         st.markdown(f"""
         <div class="card">
             <div class="card-title">✅ Action Items</div>
-            <div class="card-content">{r['action_items']}</div>
+            <div class="card-content">{format_card_html(r['action_items'])}</div>
         </div>""", unsafe_allow_html=True)
 
     with c2:
         st.markdown(f"""
         <div class="card">
             <div class="card-title">🔑 Key Decisions</div>
-            <div class="card-content">{r['key_decisions']}</div>
+            <div class="card-content">{format_card_html(r['key_decisions'])}</div>
         </div>""", unsafe_allow_html=True)
 
     with c3:
         st.markdown(f"""
         <div class="card">
             <div class="card-title">❓ Open Questions</div>
-            <div class="card-content">{r['open_questions']}</div>
+            <div class="card-content">{format_card_html(r['open_questions'])}</div>
         </div>""", unsafe_allow_html=True)
 
     st.markdown("---")
@@ -563,13 +586,13 @@ if st.session_state.result:
                 chat_html += f"""
                 <div class="chat-msg" style="align-items:flex-end">
                     <span class="chat-label user-label">You</span>
-                    <div class="chat-bubble user-bubble">{msg['content']}</div>
+                    <div class="chat-bubble user-bubble">{format_card_html(msg['content'])}</div>
                 </div>"""
             else:
                 chat_html += f"""
                 <div class="chat-msg" style="align-items:flex-start">
                     <span class="chat-label bot-label">🤖 Assistant</span>
-                    <div class="chat-bubble bot-bubble">{msg['content']}</div>
+                    <div class="chat-bubble bot-bubble">{format_card_html(msg['content'])}</div>
                 </div>"""
         chat_html += '</div>'
         st.markdown(chat_html, unsafe_allow_html=True)
