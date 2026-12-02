@@ -13,7 +13,7 @@ try:
 except Exception:
     pass
 
-from utils.audio_processor import process_input, DOWNLOAD_DIR
+from utils.audio_processor import process_input, fetch_youtube_captions, DOWNLOAD_DIR
 from core.transcriber import transcribe_all
 from core.summarizer import summarize, generate_title
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
@@ -438,12 +438,27 @@ if run_btn:
                 st.info("⚙️ Pipeline running — see sidebar for live status…")
 
             update_step("audio", "active")
-            chunks = process_input(resolved_source)
-            update_step("audio", "done")
+            transcript = None
+            try:
+                chunks = process_input(resolved_source)
+                update_step("audio", "done")
 
-            update_step("transcript", "active")
-            transcript = transcribe_all(chunks, language)
-            update_step("transcript", "done")
+                update_step("transcript", "active")
+                transcript = transcribe_all(chunks, language)
+                update_step("transcript", "done")
+            except Exception as audio_err:
+                if resolved_source.startswith(("http://", "https://")):
+                    try:
+                        transcript = fetch_youtube_captions(resolved_source, language=language)
+                        update_step("audio", "done")
+                        update_step("transcript", "done")
+                        st.info("ℹ️ YouTube blocked direct audio download from this server, so video captions were used instead.")
+                    except Exception as cap_err:
+                        raise RuntimeError(
+                            f"{audio_err} | Caption fallback also failed: {cap_err}"
+                        ) from audio_err
+                else:
+                    raise
 
             update_step("title", "active")
             title = generate_title(transcript)

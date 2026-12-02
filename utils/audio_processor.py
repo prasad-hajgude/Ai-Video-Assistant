@@ -1,28 +1,104 @@
+import os
+import re
+from urllib.parse import parse_qs, urlparse
 import yt_dlp
 from pydub import AudioSegment
-import os
 
 DOWNLOAD_DIR = 'downloades'
 os.makedirs(DOWNLOAD_DIR,exist_ok = True)
 
+def extract_youtube_video_id(url: str) -> str | None:
+    """Extract the 11-character YouTube video ID from watch, share, embed, or shorts URLs."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host in ("youtu.be", "www.youtu.be"):
+        vid = parsed.path.lstrip("/").split("/")[0]
+        return vid or None
+    if "youtube.com" in host:
+        if parsed.path == "/watch":
+            return parse_qs(parsed.query).get("v", [None])[0]
+        for prefix in ("/shorts/", "/embed/", "/live/"):
+            if parsed.path.startswith(prefix):
+                return parsed.path[len(prefix):].split("/")[0] or None
+    match = re.search(r"(?:v=|/)([0-9A-Za-z_-]{11})(?:[?&/]|$)", url)
+    return match.group(1) if match else None
+
+
+def fetch_youtube_captions(url: str, language: str = "english") -> str:
+    """Fetch YouTube captions via youtube-transcript-api when audio download is blocked (e.g. HTTP 403)."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    video_id = extract_youtube_video_id(url)
+    if not video_id:
+        raise ValueError("Could not extract a valid YouTube video ID from the URL.")
+
+    preferred_langs = ["en", "en-US", "en-GB", "en-IN", "hi"]
+    api = YouTubeTranscriptApi()
+
+    try:
+        fetched = api.fetch(video_id, languages=preferred_langs)
+    except Exception:
+        transcript_list = api.list(video_id)
+        chosen = next(iter(transcript_list), None)
+        if chosen is None:
+            raise RuntimeError("No captions available for this YouTube video.")
+        if language.lower() == "hinglish" and getattr(chosen, "is_translatable", False):
+            try:
+                chosen = chosen.translate("en")
+            except Exception:
+                pass
+        fetched = chosen.fetch()
+
+    parts = [getattr(item, "text", None) or item["text"] for item in fetched]
+    text = " ".join(p.strip() for p in parts if p and p.strip())
+    if not text:
+        raise RuntimeError("Fetched YouTube captions were empty.")
+    return text
+
+
 def download_youtube_audio(url :str) ->str:
-    output_path = os.path.join(DOWNLOAD_DIR, "%(title)s.%(ext)s")
-    ydl_opts = {
-        "format": "bestaudio/best",
-        "outtmpl": output_path,
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "wav",
-                "preferredquality": "192",
-            }
-        ],
-        "quiet": True,
-    }
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        filename = os.path.splitext(ydl.prepare_filename(info))[0] + ".wav"
-    return filename
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    output_path = os.path.join(DOWNLOAD_DIR, "%(id)s.%(ext)s")
+    client_attempts = [
+        ["android_vr"],
+        ["tv"],
+        ["ios"],
+        ["web"],
+    ]
+    last_error = None
+
+    for clients in client_attempts:
+        ydl_opts = {
+            "format": "bestaudio/best",
+            "outtmpl": output_path,
+            "noplaylist": True,
+            "retries": 3,
+            "fragment_retries": 3,
+            "extractor_args": {"youtube": {"player_client": clients}},
+            "postprocessors": [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "wav",
+                    "preferredquality": "192",
+                }
+            ],
+            "quiet": True,
+            "no_warnings": True,
+        }
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                filename = os.path.splitext(ydl.prepare_filename(info))[0] + ".wav"
+            if os.path.exists(filename):
+                return filename
+        except Exception as exc:
+            last_error = exc
+
+    raise RuntimeError(
+        f"YouTube audio download failed ({last_error}). "
+        "YouTube often blocks cloud server IPs (HTTP 403). "
+        "Upload the audio/video file in the sidebar or run locally if needed."
+    )
 
 
 
