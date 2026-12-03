@@ -14,7 +14,7 @@ Paste a **YouTube URL** or upload a **video/audio file** (`.mp4`, `.mp3`, `.wav`
 - **UI:** Streamlit
 - **Audio / Video:** `yt-dlp`, `youtube-transcript-api` (cloud fallback), `pydub`, `ffmpeg`
 - **Speech-to-Text:** OpenAI Whisper (English) & Sarvam AI `saaras:v2.5` (Hinglish → English)
-- **LLM & Orchestration:** LangChain LCEL with **Groq (`llama-3.3-70b-versatile`)**, **Google Gemini (`gemini-2.5-flash`)**, or **Mistral (`mistral-small-latest`)**
+- **LLM & Orchestration:** LangChain LCEL with **Groq (`openai/gpt-oss-120b`)**, **Google Gemini (`gemini-3.5-flash-lite`)**, or **Mistral (`mistral-small-latest`)**
 - **Vector Store & Embeddings:** ChromaDB + HuggingFace `all-MiniLM-L6-v2`
 
 ---

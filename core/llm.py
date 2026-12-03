@@ -7,12 +7,12 @@ from langchain_mistralai import ChatMistralAI
 PROVIDER_CONFIG = {
     "groq": {
         "env_keys": ("GROQ_API_KEY",),
-        "default_model": "llama-3.3-70b-versatile",
+        "default_model": "openai/gpt-oss-120b",
         "model_env": "GROQ_MODEL",
     },
     "gemini": {
         "env_keys": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        "default_model": "gemini-2.5-flash",
+        "default_model": "gemini-3.5-flash-lite",
         "model_env": "GEMINI_MODEL",
     },
     "mistral": {
@@ -61,5 +61,5 @@ def get_llm(temperature: float = 0.3):
     if provider == "groq":
         return ChatGroq(model_name=model_name, groq_api_key=api_key, temperature=temperature)
     if provider == "gemini":
-        return ChatGoogleGenerativeAI(model=model_name, google_api_key=api_key, temperature=temperature)
+        return ChatGoogleGenerativeAI(model=model_name, google_api_key=api_key)
     return ChatMistralAI(model=model_name, mistral_api_key=api_key, temperature=temperature)

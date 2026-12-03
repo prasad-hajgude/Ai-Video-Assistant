@@ -365,8 +365,8 @@ with st.sidebar:
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
     provider_labels = {
-        "groq": "Groq (Free - Llama 3.3 70B)",
-        "gemini": "Google Gemini (Free)",
+        "groq": "Groq (Free - GPT-OSS 120B)",
+        "gemini": "Google Gemini (Free - 3.5 Flash Lite)",
         "mistral": "Mistral AI",
     }
     provider_keys = list(provider_labels.keys())
