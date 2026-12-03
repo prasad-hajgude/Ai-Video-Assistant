@@ -16,6 +16,7 @@ except Exception:
     pass
 
 from utils.audio_processor import process_input, fetch_youtube_captions, DOWNLOAD_DIR
+from core.llm import get_active_provider, has_llm_key
 from core.transcriber import transcribe_all
 from core.summarizer import summarize, generate_title
 from core.extractor import extract_action_items, extract_key_decisions, extract_questions
@@ -363,13 +364,47 @@ with st.sidebar:
 
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
-    with st.expander("⚙️ Settings & API Keys", expanded=False):
-        mistral_input = st.text_input(
-            "Mistral API Key",
-            value=os.getenv("MISTRAL_API_KEY", ""),
-            type="password",
-            help="Required for summarization, extraction, and RAG Q&A",
+    provider_labels = {
+        "groq": "Groq (Free - Llama 3.3 70B)",
+        "gemini": "Google Gemini (Free)",
+        "mistral": "Mistral AI",
+    }
+    provider_keys = list(provider_labels.keys())
+    default_provider = get_active_provider()
+    if default_provider not in provider_keys:
+        default_provider = "groq"
+
+    with st.expander("⚙️ Settings & API Keys", expanded=not has_llm_key(default_provider)):
+        selected_provider = st.selectbox(
+            "LLM Provider",
+            provider_keys,
+            index=provider_keys.index(default_provider),
+            format_func=lambda k: provider_labels[k],
+            help="Groq and Google Gemini offer free API keys with no credit card required.",
         )
+
+        if selected_provider == "groq":
+            llm_key_input = st.text_input(
+                "Groq API Key (Free at console.groq.com/keys)",
+                value=os.getenv("GROQ_API_KEY", ""),
+                type="password",
+                help="Create a free key at https://console.groq.com/keys",
+            )
+        elif selected_provider == "gemini":
+            llm_key_input = st.text_input(
+                "Gemini API Key (Free at aistudio.google.com/apikey)",
+                value=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", ""),
+                type="password",
+                help="Create a free key at https://aistudio.google.com/apikey",
+            )
+        else:
+            llm_key_input = st.text_input(
+                "Mistral API Key",
+                value=os.getenv("MISTRAL_API_KEY", ""),
+                type="password",
+                help="Requires an active plan at https://console.mistral.ai",
+            )
+
         sarvam_input = st.text_input(
             "Sarvam API Key (Hinglish only)",
             value=os.getenv("SARVAM_API_KEY", ""),
@@ -409,8 +444,14 @@ st.markdown("---")
 
 # ── Run Pipeline ────────────────────────────────────────────────────────────────
 if run_btn:
-    if mistral_input.strip():
-        os.environ["MISTRAL_API_KEY"] = mistral_input.strip()
+    os.environ["LLM_PROVIDER"] = selected_provider
+    if llm_key_input.strip():
+        key_env_map = {
+            "groq": "GROQ_API_KEY",
+            "gemini": "GEMINI_API_KEY",
+            "mistral": "MISTRAL_API_KEY",
+        }
+        os.environ[key_env_map[selected_provider]] = llm_key_input.strip()
     if sarvam_input.strip():
         os.environ["SARVAM_API_KEY"] = sarvam_input.strip()
     os.environ["WHISPER_MODEL"] = whisper_choice
@@ -426,8 +467,11 @@ if run_btn:
 
     if not resolved_source:
         st.error("Please enter a YouTube URL/file path or upload an audio/video file.")
-    elif not os.getenv("MISTRAL_API_KEY"):
-        st.error("MISTRAL_API_KEY is missing. Add it in `.env`, Streamlit Secrets, or Settings & API Keys in the sidebar.")
+    elif not has_llm_key(selected_provider):
+        st.error(
+            f"API key is missing for {provider_labels[selected_provider]}. "
+            "Add it in Settings & API Keys in the sidebar (Groq and Gemini keys are free with no card required) or in Streamlit Secrets."
+        )
     elif language == "hinglish" and not os.getenv("SARVAM_API_KEY"):
         st.error("SARVAM_API_KEY is missing for Hinglish mode. Add it in `.env`, Streamlit Secrets, or Settings & API Keys in the sidebar.")
     else:
@@ -514,7 +558,7 @@ if run_btn:
             if "402" in err_str or "billing_no_api_budget_configured" in err_str:
                 progress_placeholder.error(
                     "❌ Mistral API returned 402 (no active plan/budget). "
-                    "Open console.mistral.ai → Billing / Subscription and activate the Experiment (Free) or paid plan for your workspace."
+                    "Switch LLM Provider in the sidebar to 'Groq (Free)' (console.groq.com/keys) or 'Google Gemini (Free)' (aistudio.google.com/apikey) — both are free with no card required — or activate Mistral's Experiment plan."
                 )
             else:
                 progress_placeholder.error(f"❌ Error: {e}")

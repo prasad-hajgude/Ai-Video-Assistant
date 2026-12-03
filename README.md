@@ -1,6 +1,6 @@
 # AI Video Assistant
 
-An AI-powered meeting & video intelligence app built with **Streamlit**, **LangChain (LCEL)**, **OpenAI Whisper**, **Sarvam AI**, **Mistral AI**, and **ChromaDB**.
+An AI-powered meeting & video intelligence app built with **Streamlit**, **LangChain (LCEL)**, **OpenAI Whisper**, **Sarvam AI**, **Groq / Google Gemini / Mistral**, and **ChromaDB**.
 
 Paste a **YouTube URL** or upload a **video/audio file** (`.mp4`, `.mp3`, `.wav`, `.m4a`, `.mov`, `.mkv`, `.webm`) to generate:
 - Full English or Hinglish-to-English transcript
@@ -14,20 +14,22 @@ Paste a **YouTube URL** or upload a **video/audio file** (`.mp4`, `.mp3`, `.wav`
 - **UI:** Streamlit
 - **Audio / Video:** `yt-dlp`, `youtube-transcript-api` (cloud fallback), `pydub`, `ffmpeg`
 - **Speech-to-Text:** OpenAI Whisper (English) & Sarvam AI `saaras:v2.5` (Hinglish → English)
-- **LLM & Orchestration:** Mistral AI (`mistral-small-latest`) + LangChain LCEL
+- **LLM & Orchestration:** LangChain LCEL with **Groq (`llama-3.3-70b-versatile`)**, **Google Gemini (`gemini-2.5-flash`)**, or **Mistral (`mistral-small-latest`)**
 - **Vector Store & Embeddings:** ChromaDB + HuggingFace `all-MiniLM-L6-v2`
 
 ---
 
-## 1. Run Locally (Windows / macOS / Linux)
+## 1. Get a 100% Free LLM API Key (No Credit Card Required)
+Pick either free option:
+- **Groq (Recommended Free):** Sign in at [console.groq.com/keys](https://console.groq.com/keys) → **Create API Key** → copy key (`gsk_...`).
+- **Google Gemini (Free):** Sign in at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → **Create API key** → copy key (`AIza...`).
+- *(Optional)* **Mistral:** Requires activating the Experiment/paid plan under **Billing** at [console.mistral.ai](https://console.mistral.ai).
+- *(Optional for Hinglish mode)* **Sarvam AI:** Get key at [dashboard.sarvam.ai](https://dashboard.sarvam.ai).
 
-### Prerequisites
-- **Python 3.10+** (tested on Python 3.11)
-- **FFmpeg** installed and available on your `PATH`
-- **Mistral API Key** with an active plan/Experiment tier at [console.mistral.ai](https://console.mistral.ai) *(Billing / Subscription must be activated, otherwise Mistral returns HTTP 402)*
-- **Sarvam API Key** *(optional, only required for `hinglish` mode)* from [dashboard.sarvam.ai](https://dashboard.sarvam.ai)
+---
 
-### Installation & Launch
+## 2. Run Locally (Windows / macOS / Linux)
+
 ```powershell
 cd "C:\Users\PRASAD\Desktop\ai-video-assistant"
 python -m venv .venv
@@ -37,10 +39,10 @@ pip install -r requirements.txt
 
 Create a `.env` file (see `.env.example` — never commit `.env` to GitHub):
 ```env
-MISTRAL_API_KEY=your_mistral_api_key_here
+LLM_PROVIDER=groq
+GROQ_API_KEY=your_free_groq_key_here
 SARVAM_API_KEY=your_sarvam_api_key_here
 WHISPER_MODEL=tiny
-SARVAM_STT_MODEL=saaras:v2.5
 ```
 
 Start the Streamlit web app:
@@ -48,19 +50,6 @@ Start the Streamlit web app:
 .\.venv\Scripts\streamlit.exe run app.py
 ```
 Then open `http://localhost:8501` in your browser.
-
-*(Optional CLI mode: `.\.venv\Scripts\python.exe main.py`)*
-
----
-
-## 2. Deploy to GitHub
-
-```powershell
-git status
-git add .
-git commit -m "Update AI Video Assistant"
-git push -u origin main
-```
 
 ---
 
@@ -71,21 +60,11 @@ git push -u origin main
    - **Repository:** `prasad-hajgude/Ai-Video-Assistant`
    - **Branch:** `main`
    - **Main file path:** `app.py`
-3. Open **Advanced settings** before deploying:
-   - **Python version:** `3.11`
-   - **Secrets** (TOML format — values must be inside double quotes):
-     ```toml
-     MISTRAL_API_KEY = "your_mistral_api_key_here"
-     SARVAM_API_KEY = "your_sarvam_api_key_here"
-     WHISPER_MODEL = "tiny"
-     ```
+3. Open **Advanced settings** → set **Python version** to `3.11` → add **Secrets** (TOML format with double quotes):
+   ```toml
+   LLM_PROVIDER = "groq"
+   GROQ_API_KEY = "your_free_groq_key_here"
+   WHISPER_MODEL = "tiny"
+   ```
+   *(Or use `LLM_PROVIDER = "gemini"` with `GEMINI_API_KEY = "..."`. Add `SARVAM_API_KEY = "..."` only if using `hinglish` mode.)*
 4. Click **Deploy**.
-   - `packages.txt` automatically installs `ffmpeg` on Linux.
-   - `requirements.txt` includes `audioop-lts` for Python 3.13/3.14 compatibility and `youtube-transcript-api` as a fallback if YouTube blocks cloud audio downloads.
-
----
-
-## Troubleshooting
-- **Mistral `HTTP 402` (`billing_no_api_budget_configured`):** Your Mistral key exists, but no API plan/budget is enabled yet. Visit [console.mistral.ai](https://console.mistral.ai) → **Billing / Subscription** and activate the Experiment (Free) or paid plan.
-- **YouTube `HTTP 403: Forbidden` on Streamlit Cloud:** YouTube sometimes blocks shared cloud IPs. The app automatically falls back to YouTube captions when available; for videos without captions, use **Or Upload Audio / Video** in the sidebar.
-- **Streamlit Secrets `invalid format`:** Secrets must use TOML quotes (`KEY = "value"`), not `.env` syntax (`KEY=value`).
