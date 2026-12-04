@@ -15,7 +15,7 @@ try:
 except Exception:
     pass
 
-from utils.audio_processor import process_input, fetch_youtube_captions, DOWNLOAD_DIR
+from utils.audio_processor import process_input, fetch_youtube_captions, cleanup_files, is_youtube_url, DOWNLOAD_DIR
 from core.llm import get_active_provider, has_llm_key
 from core.transcriber import transcribe_all
 from core.summarizer import summarize, generate_title
@@ -355,12 +355,34 @@ with st.sidebar:
     st.markdown("---")
 
     st.markdown('<span class="badge badge-purple">Input</span>', unsafe_allow_html=True)
-    source = st.text_input("YouTube URL or File Path", placeholder="https://youtube.com/watch?v=... or /path/to/file.mp4")
-    uploaded_file = st.file_uploader(
-        "Or Upload Audio / Video",
-        type=["mp4", "mp3", "wav", "m4a", "mov", "mkv", "webm"],
-        help="Upload a local audio or video file (works on Streamlit Cloud)",
+    input_mode = st.radio(
+        "Source Type",
+        ["🔗 URL (YouTube / Media)", "📁 Upload Audio / Video", "📝 Paste Transcript"],
+        label_visibility="collapsed",
     )
+
+    source = ""
+    uploaded_file = None
+    pasted_transcript = ""
+
+    if input_mode == "🔗 URL (YouTube / Media)":
+        source = st.text_input(
+            "YouTube, Video, or Direct Audio URL",
+            placeholder="https://youtube.com/watch?v=... or https://.../audio.mp3",
+        )
+        st.caption("Tip: YouTube often blocks cloud server IPs. If a YouTube URL is blocked on Streamlit Cloud, use Upload or Paste Transcript.")
+    elif input_mode == "📁 Upload Audio / Video":
+        uploaded_file = st.file_uploader(
+            "Upload Audio / Video",
+            type=["mp4", "mp3", "wav", "m4a", "mov", "mkv", "webm", "ogg"],
+            help="Works reliably on both local PC and Streamlit Cloud.",
+        )
+    else:
+        pasted_transcript = st.text_area(
+            "Paste Transcript or Meeting Notes",
+            height=150,
+            placeholder="Paste video captions or meeting notes here for instant AI insights & RAG chat...",
+        )
 
     language = st.selectbox("Language", ["english", "hinglish"], index=0)
 
@@ -457,22 +479,29 @@ if run_btn:
     os.environ["WHISPER_MODEL"] = whisper_choice
 
     resolved_source = source.strip()
-    if uploaded_file is not None:
+    uploaded_temp_path = None
+    if input_mode == "📁 Upload Audio / Video" and uploaded_file is not None:
         os.makedirs(DOWNLOAD_DIR, exist_ok=True)
         safe_name = os.path.basename(uploaded_file.name)
-        upload_path = os.path.join(DOWNLOAD_DIR, safe_name)
-        with open(upload_path, "wb") as f:
+        uploaded_temp_path = os.path.join(DOWNLOAD_DIR, safe_name)
+        with open(uploaded_temp_path, "wb") as f:
             f.write(uploaded_file.getbuffer())
-        resolved_source = upload_path
+        resolved_source = uploaded_temp_path
 
-    if not resolved_source:
-        st.error("Please enter a YouTube URL/file path or upload an audio/video file.")
+    missing_input = (
+        (input_mode == "🔗 URL (YouTube / Media)" and not resolved_source)
+        or (input_mode == "📁 Upload Audio / Video" and not resolved_source)
+        or (input_mode == "📝 Paste Transcript" and not pasted_transcript.strip())
+    )
+
+    if missing_input:
+        st.error("Please provide a URL, upload an audio/video file, or paste a transcript in the sidebar.")
     elif not has_llm_key(selected_provider):
         st.error(
             f"API key is missing for {provider_labels[selected_provider]}. "
             "Add it in Settings & API Keys in the sidebar (Groq and Gemini keys are free with no card required) or in Streamlit Secrets."
         )
-    elif language == "hinglish" and not os.getenv("SARVAM_API_KEY"):
+    elif input_mode != "📝 Paste Transcript" and language == "hinglish" and not os.getenv("SARVAM_API_KEY"):
         st.error("SARVAM_API_KEY is missing for Hinglish mode. Add it in `.env`, Streamlit Secrets, or Settings & API Keys in the sidebar.")
     else:
         st.session_state.pipeline_done = False
@@ -480,59 +509,77 @@ if run_btn:
         st.session_state.chat_history = []
         st.session_state.pipeline_steps = {}
 
-        progress_placeholder = st.empty()
-
         def update_step(key, state):
             st.session_state.pipeline_steps[key] = state
 
+        chunks = []
         try:
-            with progress_placeholder.container():
-                st.info("⚙️ Pipeline running — see sidebar for live status…")
+            with st.status("⚙️ Analysing your content...", expanded=True) as status_box:
+                transcript = None
+                source_note = None
 
-            update_step("audio", "active")
-            transcript = None
-            source_note = None
-            try:
-                chunks = process_input(resolved_source)
-                update_step("audio", "done")
-
-                update_step("transcript", "active")
-                transcript = transcribe_all(chunks, language)
-                update_step("transcript", "done")
-            except Exception as audio_err:
-                if resolved_source.startswith(("http://", "https://")):
-                    try:
-                        transcript = fetch_youtube_captions(resolved_source, language=language)
-                        update_step("audio", "done")
-                        update_step("transcript", "done")
-                        source_note = "YouTube blocked direct audio download from this server, so video captions were used instead."
-                    except Exception as cap_err:
-                        raise RuntimeError(
-                            f"{audio_err} | Caption fallback also failed: {cap_err}"
-                        ) from audio_err
+                if input_mode == "📝 Paste Transcript":
+                    st.write("📝 Using pasted transcript...")
+                    update_step("audio", "done")
+                    update_step("transcript", "done")
+                    transcript = pasted_transcript.strip()
                 else:
-                    raise
+                    update_step("audio", "active")
+                    st.write("🔊 Acquiring & processing audio...")
+                    try:
+                        chunks = process_input(resolved_source)
+                        update_step("audio", "done")
 
-            if not transcript or not transcript.strip():
-                raise RuntimeError("No speech or captions were detected in the provided media.")
+                        update_step("transcript", "active")
+                        st.write(f"📝 Transcribing ({language})...")
+                        transcript = transcribe_all(chunks, language)
+                        update_step("transcript", "done")
+                    except Exception as audio_err:
+                        if resolved_source.startswith(("http://", "https://")) and is_youtube_url(resolved_source):
+                            st.write("⚠️ Direct audio download blocked — trying YouTube captions...")
+                            try:
+                                transcript = fetch_youtube_captions(resolved_source, language=language)
+                                update_step("audio", "done")
+                                update_step("transcript", "done")
+                                source_note = "YouTube blocked direct audio download on this server, so video captions were used instead."
+                            except Exception as cap_err:
+                                raise RuntimeError(
+                                    f"YouTube blocked requests from this cloud server IP ({cap_err}). "
+                                    "Switch to '📁 Upload Audio / Video' or '📝 Paste Transcript' in the sidebar, or run locally on your PC."
+                                ) from audio_err
+                        else:
+                            raise
+                    finally:
+                        cleanup_files(chunks)
+                        if uploaded_temp_path:
+                            cleanup_files([uploaded_temp_path])
 
-            update_step("title", "active")
-            title = generate_title(transcript)
-            update_step("title", "done")
+                if not transcript or not transcript.strip():
+                    raise RuntimeError("No speech or captions were detected in the provided input.")
 
-            update_step("summary", "active")
-            summary = summarize(transcript)
-            update_step("summary", "done")
+                update_step("title", "active")
+                st.write("🏷️ Generating title...")
+                title = generate_title(transcript)
+                update_step("title", "done")
 
-            update_step("extract", "active")
-            action_items  = extract_action_items(transcript)
-            decisions     = extract_key_decisions(transcript)
-            questions     = extract_questions(transcript)
-            update_step("extract", "done")
+                update_step("summary", "active")
+                st.write("📋 Summarising transcript...")
+                summary = summarize(transcript)
+                update_step("summary", "done")
 
-            update_step("rag", "active")
-            rag_chain = build_rag_chain(transcript)
-            update_step("rag", "done")
+                update_step("extract", "active")
+                st.write("🔍 Extracting action items, decisions & questions...")
+                action_items  = extract_action_items(transcript)
+                decisions     = extract_key_decisions(transcript)
+                questions     = extract_questions(transcript)
+                update_step("extract", "done")
+
+                update_step("rag", "active")
+                st.write("🧠 Indexing transcript for RAG chat...")
+                rag_chain = build_rag_chain(transcript)
+                update_step("rag", "done")
+
+                status_box.update(label="✅ Analysis complete!", state="complete", expanded=False)
 
             st.session_state.result = {
                 "title": title,
@@ -543,11 +590,10 @@ if run_btn:
                 "open_questions": questions,
                 "rag_chain": rag_chain,
                 "source_note": source_note,
+                "provider": provider_labels[selected_provider],
             }
             st.session_state.pipeline_done = True
-            progress_placeholder.success("✅ Analysis complete!")
-            time.sleep(0.5)
-            progress_placeholder.empty()
+            time.sleep(0.3)
             st.rerun()
 
         except Exception as e:
@@ -556,12 +602,12 @@ if run_btn:
                     st.session_state.pipeline_steps[k] = "pending"
             err_str = str(e)
             if "402" in err_str or "billing_no_api_budget_configured" in err_str:
-                progress_placeholder.error(
+                st.error(
                     "❌ Mistral API returned 402 (no active plan/budget). "
-                    "Switch LLM Provider in the sidebar to 'Groq (Free)' (console.groq.com/keys) or 'Google Gemini (Free)' (aistudio.google.com/apikey) — both are free with no card required — or activate Mistral's Experiment plan."
+                    "Switch LLM Provider in the sidebar to 'Groq (Free)' or 'Google Gemini (Free)'."
                 )
             else:
-                progress_placeholder.error(f"❌ Error: {e}")
+                st.error(f"❌ {e}")
 
 # ── Results ──────────────────────────────────────────────────────────────────────
 if st.session_state.result:
@@ -570,7 +616,10 @@ if st.session_state.result:
     if r.get("source_note"):
         st.info(f"ℹ️ {r['source_note']}")
 
-    # Title banner
+    # Title + Quick Actions Bar
+    words = len(r["transcript"].split())
+    read_mins = max(1, round(words / 200))
+
     st.markdown(f"""
     <div class="card">
         <div class="card-title">📌 Session Title</div>
@@ -579,103 +628,112 @@ if st.session_state.result:
         </div>
     </div>""", unsafe_allow_html=True)
 
-    # Top row: summary + transcript
-    col1, col2 = st.columns([3, 2], gap="medium")
+    m1, m2, m3, dl1, dl2, clr = st.columns([1, 1, 1.5, 1.3, 1.3, 1])
+    m1.metric("Words", f"{words:,}")
+    m2.metric("Read Time", f"~{read_mins} min")
+    m3.metric("Model", r.get("provider", "AI").split(" (")[0])
 
-    with col1:
+    summary_md = (
+        f"# {r['title']}\n\n"
+        f"## Summary\n{r['summary']}\n\n"
+        f"## Action Items\n{r['action_items']}\n\n"
+        f"## Key Decisions\n{r['key_decisions']}\n\n"
+        f"## Open Questions\n{r['open_questions']}\n"
+    )
+    dl1.download_button("⬇️ Summary.md", data=summary_md, file_name="summary.md", mime="text/markdown", use_container_width=True)
+    dl2.download_button("⬇️ Transcript.txt", data=r["transcript"], file_name="transcript.txt", mime="text/plain", use_container_width=True)
+    if clr.button("🔄 Reset", type="secondary", use_container_width=True):
+        st.session_state.result = None
+        st.session_state.chat_history = []
+        st.session_state.pipeline_done = False
+        st.session_state.pipeline_steps = {}
+        st.rerun()
+
+    tab_insights, tab_transcript, tab_chat = st.tabs(["📋 Insights", "📝 Full Transcript", "💬 Chat with Video"])
+
+    with tab_insights:
         st.markdown(f"""
         <div class="card">
             <div class="card-title">📋 Summary</div>
             <div class="card-content">{format_card_html(r['summary'])}</div>
         </div>""", unsafe_allow_html=True)
 
-    with col2:
-        with st.expander("📝 Full Transcript", expanded=False):
-            st.markdown(f'<div class="transcript-box">{html.escape(r["transcript"])}</div>', unsafe_allow_html=True)
+        c1, c2, c3 = st.columns(3, gap="medium")
+        with c1:
+            st.markdown(f"""
+            <div class="card">
+                <div class="card-title">✅ Action Items</div>
+                <div class="card-content">{format_card_html(r['action_items'])}</div>
+            </div>""", unsafe_allow_html=True)
+        with c2:
+            st.markdown(f"""
+            <div class="card">
+                <div class="card-title">🔑 Key Decisions</div>
+                <div class="card-content">{format_card_html(r['key_decisions'])}</div>
+            </div>""", unsafe_allow_html=True)
+        with c3:
+            st.markdown(f"""
+            <div class="card">
+                <div class="card-title">❓ Open Questions</div>
+                <div class="card-content">{format_card_html(r['open_questions'])}</div>
+            </div>""", unsafe_allow_html=True)
 
-    # Second row: action items | decisions | questions
-    c1, c2, c3 = st.columns(3, gap="medium")
+    with tab_transcript:
+        search_term = st.text_input("🔍 Search transcript", placeholder="Type a keyword to filter...")
+        display_text = r["transcript"]
+        if search_term.strip():
+            sentences = re.split(r"(?<=[.!?])\s+", display_text)
+            matched = [s for s in sentences if search_term.strip().lower() in s.lower()]
+            display_text = "\n\n".join(matched) if matched else f"No matches found for '{search_term.strip()}'."
+        st.markdown(f'<div class="transcript-box">{html.escape(display_text)}</div>', unsafe_allow_html=True)
 
-    with c1:
-        st.markdown(f"""
-        <div class="card">
-            <div class="card-title">✅ Action Items</div>
-            <div class="card-content">{format_card_html(r['action_items'])}</div>
-        </div>""", unsafe_allow_html=True)
+    with tab_chat:
+        st.caption("Click a quick prompt or ask your own question below:")
+        q_cols = st.columns(4, gap="small")
+        quick_prompts = [
+            "What are the main takeaways?",
+            "List all action items and owners",
+            "What decisions were finalized?",
+            "What questions are unresolved?",
+        ]
+        selected_quick = None
+        for idx, qp in enumerate(quick_prompts):
+            if q_cols[idx].button(qp, key=f"qp_{idx}", use_container_width=True):
+                selected_quick = qp
 
-    with c2:
-        st.markdown(f"""
-        <div class="card">
-            <div class="card-title">🔑 Key Decisions</div>
-            <div class="card-content">{format_card_html(r['key_decisions'])}</div>
-        </div>""", unsafe_allow_html=True)
-
-    with c3:
-        st.markdown(f"""
-        <div class="card">
-            <div class="card-title">❓ Open Questions</div>
-            <div class="card-content">{format_card_html(r['open_questions'])}</div>
-        </div>""", unsafe_allow_html=True)
-
-    st.markdown("---")
-
-    # ── RAG Chat ──────────────────────────────────────────────────────────────
-    st.markdown('<div style="font-family:\'Syne\',sans-serif;font-size:1.2rem;font-weight:700;margin-bottom:1rem">💬 Chat with your Meeting</div>', unsafe_allow_html=True)
-
-    # Chat history display
-    if st.session_state.chat_history:
-        chat_html = '<div class="chat-container">'
         for msg in st.session_state.chat_history:
-            if msg["role"] == "user":
-                chat_html += f"""
-                <div class="chat-msg" style="align-items:flex-end">
-                    <span class="chat-label user-label">You</span>
-                    <div class="chat-bubble user-bubble">{format_card_html(msg['content'])}</div>
-                </div>"""
-            else:
-                chat_html += f"""
-                <div class="chat-msg" style="align-items:flex-start">
-                    <span class="chat-label bot-label">🤖 Assistant</span>
-                    <div class="chat-bubble bot-bubble">{format_card_html(msg['content'])}</div>
-                </div>"""
-        chat_html += '</div>'
-        st.markdown(chat_html, unsafe_allow_html=True)
-    else:
-        st.markdown("""
-        <div class="card" style="text-align:center;padding:2rem">
-            <div style="font-size:2rem;margin-bottom:0.5rem">💬</div>
-            <div style="color:var(--text-muted);font-size:0.85rem">Ask anything about your meeting transcript</div>
-        </div>""", unsafe_allow_html=True)
+            with st.chat_message("user" if msg["role"] == "user" else "assistant"):
+                st.markdown(msg["content"])
 
-    # Chat input
-    chat_col1, chat_col2 = st.columns([5, 1], gap="small")
-    with chat_col1:
-        user_input = st.text_input("Your question", placeholder="What were the main decisions made?", label_visibility="collapsed")
-    with chat_col2:
-        send_btn = st.button("Send →", use_container_width=True)
+        typed_q = st.chat_input("Ask anything about this video or meeting...")
+        active_query = selected_quick or (typed_q.strip() if typed_q else None)
 
-    if send_btn and user_input.strip():
-        with st.spinner("Thinking…"):
-            answer = ask_question(r["rag_chain"], user_input.strip())
-        st.session_state.chat_history.append({"role": "user",      "content": user_input.strip()})
-        st.session_state.chat_history.append({"role": "assistant", "content": answer})
-        st.rerun()
-
-    if st.session_state.chat_history:
-        if st.button("🗑️ Clear Chat", type="secondary"):
-            st.session_state.chat_history = []
+        if active_query:
+            with st.chat_message("user"):
+                st.markdown(active_query)
+            with st.chat_message("assistant"):
+                with st.spinner("Thinking…"):
+                    answer = ask_question(r["rag_chain"], active_query)
+                st.markdown(answer)
+            st.session_state.chat_history.append({"role": "user", "content": active_query})
+            st.session_state.chat_history.append({"role": "assistant", "content": answer})
             st.rerun()
+
+        if st.session_state.chat_history:
+            if st.button("🗑️ Clear Chat", type="secondary"):
+                st.session_state.chat_history = []
+                st.rerun()
 
 else:
     # Empty state
     st.markdown("""
-    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:5rem 2rem;text-align:center">
+    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4rem 2rem;text-align:center">
         <div style="font-size:4rem;margin-bottom:1rem">🎬</div>
         <div style="font-family:'Syne',sans-serif;font-size:1.5rem;font-weight:700;color:var(--text);margin-bottom:0.5rem">
             Ready to Analyse
         </div>
-        <div style="color:var(--text-muted);font-size:0.85rem;max-width:380px;line-height:1.7">
-            Paste a YouTube URL or local file path in the sidebar, choose your language, and hit <strong>Analyse</strong> to get started.
+        <div style="color:var(--text-muted);font-size:0.85rem;max-width:440px;line-height:1.7">
+            Choose <strong>URL</strong>, <strong>Upload Audio / Video</strong>, or <strong>Paste Transcript</strong> in the sidebar and click <strong>Analyse</strong>.
         </div>
         <div style="margin-top:2rem;display:flex;gap:1rem;flex-wrap:wrap;justify-content:center">
             <span class="badge badge-purple">Transcription</span>
